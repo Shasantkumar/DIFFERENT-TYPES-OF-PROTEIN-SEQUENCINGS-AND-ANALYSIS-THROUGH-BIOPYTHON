@@ -1,0 +1,184 @@
+# Install required packages
+!pip install biopython py3Dmol nglview matplotlib
+
+import py3Dmol
+import gzip
+from google.colab import output
+import nglview as nv
+from Bio import Phylo, SeqIO, pairwise2
+from Bio.Align import MultipleSeqAlignment
+from Bio.SeqRecord import SeqRecord
+from Bio.Seq import Seq
+import matplotlib.pyplot as plt
+import os
+
+# Protein Visualization with py3Dmol
+try:
+    # The filename has a space, so it must be quoted. It's also gzipped.
+    filename = "/content/3HHR (1).cif.gz"
+    # Check if file exists before trying to open it
+    if os.path.exists(filename):
+        # Open the gzipped CIF file and read its content
+        with gzip.open(filename, 'rt') as f: # 'rt' for read text mode, handles decompression
+            cif_data = f.read()
+        view = py3Dmol.view(width=600, height=400)
+        # Add the model data, specifying the format as 'cif'
+        view.addModel(cif_data, "cif")
+        view.setStyle({'cartoon': {'color': 'spectrum'}})
+        # Water molecules should be dotted
+        view.addStyle({'resn': 'HOH'}, {'dot': {'color': 'red', 'radius': 1}})
+        # Hydrogen should be line chains
+        view.addStyle({'atom': {'elem': 'H'}}, {'line': {'color': 'black', 'linewidth': 1}})
+        view.zoomTo()
+        view.show()
+    else:
+        print(f"File {filename} not found. Skipping 3D visualization.")
+except Exception as e:
+    print(f"Error in 3D visualization: {e}")
+
+# Protein Visualization with nglview
+try:
+    output.enable_custom_widget_manager()
+    # Load structure directly from RCSB PDB
+    view = nv.show_url("https://files.rcsb.org/download/3HHR.pdb")
+    # Display the 3D structure
+    display(view)
+except Exception as e:
+    print(f"Error in nglview visualization: {e}")
+
+# For protein phylogenetic tree
+try:
+    tree_file = "/clustalo-120251112-065648-0145-24056879-p1m (3).phylotree"
+    # Check if tree file exists
+    if os.path.exists(tree_file):
+        tree = Phylo.read(tree_file, "newick")
+        plt.figure(figsize=(10, 8))
+        Phylo.draw(tree)
+        plt.show()
+    else:
+        print(f"Tree file {tree_file} not found. Skipping phylogenetic tree.")
+except Exception as e:
+    print(f"Error in phylogenetic tree: {e}")
+
+# For pair sequence and MSA
+def simple_pairwise(fasta_file):
+    """Perform pairwise alignment between all sequences"""
+    try:
+        sequences = list(SeqIO.parse(fasta_file, "fasta"))
+        
+        print("Pairwise Alignments:")
+        for i in range(len(sequences)):
+            for j in range(i+1, len(sequences)):
+                seq1 = sequences[i]
+                seq2 = sequences[j]
+                print(f"\n--- {seq1.id} vs {seq2.id} ---")
+                alignments = pairwise2.align.globalxx(seq1.seq, seq2.seq)
+                if alignments:
+                    for alignment in alignments[:1]:  # Show only first alignment
+                        print(pairwise2.format_alignment(*alignment))
+                else:
+                    print("No alignment found")
+    except Exception as e:
+        print(f"Error in pairwise alignment: {e}")
+
+def simple_msa(fasta_file):
+    """Multiple Sequence Alignment for sequences of different lengths"""
+    try:
+        sequences = list(SeqIO.parse(fasta_file, "fasta"))
+        
+        print("\n" + "="*60)
+        print("MULTIPLE SEQUENCE ALIGNMENT")
+        print("="*60)
+        
+        if len(sequences) < 2:
+            print("Need at least 2 sequences for MSA")
+            return None
+        
+        # Show original sequence lengths
+        print("Original sequence lengths:")
+        for seq in sequences:
+            print(f"  {seq.id}: {len(seq.seq)} bp")
+        
+        # For 2 sequences, use direct pairwise alignment
+        if len(sequences) == 2:
+            seq1, seq2 = sequences
+            alignments = pairwise2.align.globalxx(seq1.seq, seq2.seq)
+            if not alignments:
+                print("No alignment possible between sequences")
+                return None
+                
+            best_alignment = alignments[0]
+            
+            # Create SeqRecords from aligned sequences
+            aligned_seq1 = SeqRecord(Seq(best_alignment[0]), id=seq1.id)
+            aligned_seq2 = SeqRecord(Seq(best_alignment[1]), id=seq2.id)
+            
+            # Create MSA
+            msa = MultipleSeqAlignment([aligned_seq1, aligned_seq2])
+            
+        else:
+            # For more sequences, use progressive alignment
+            # Start with first two sequences
+            seq1, seq2 = sequences[0], sequences[1]
+            alignments = pairwise2.align.globalxx(seq1.seq, seq2.seq)
+            if not alignments:
+                print("No alignment possible between first two sequences")
+                return None
+                
+            best_alignment = alignments[0]
+            aligned_seq1 = SeqRecord(Seq(best_alignment[0]), id=seq1.id)
+            aligned_seq2 = SeqRecord(Seq(best_alignment[1]), id=seq2.id)
+            
+            # Align remaining sequences progressively
+            aligned_sequences = [aligned_seq1, aligned_seq2]
+            
+            for k in range(2, len(sequences)):
+                # Use consensus of existing alignment as reference
+                current_ref = aligned_sequences[0]  # Use first aligned sequence as reference
+                seq_k = sequences[k]
+                alignments_k = pairwise2.align.globalxx(current_ref.seq, seq_k.seq)
+                if alignments_k:
+                    best_alignment_k = alignments_k[0]
+                    aligned_seq_k = SeqRecord(Seq(best_alignment_k[1]), id=seq_k.id)
+                    aligned_sequences.append(aligned_seq_k)
+            
+            msa = MultipleSeqAlignment(aligned_sequences)
+        
+        print(f"\nAlignment Results:")
+        print(f"Number of sequences: {len(msa)}")
+        print(f"Final alignment length: {msa.get_alignment_length()} bp")
+        
+        print("\nAligned Sequences (showing first 100 characters):")
+        for record in msa:
+            seq_str = str(record.seq)
+            print(f"{record.id:15} : {seq_str[:100]}{'...' if len(seq_str) > 100 else ''}")
+        
+        # Show alignment statistics
+        print(f"\nAlignment Statistics:")
+        for record in msa:
+            gaps = str(record.seq).count('-')
+            percent_gaps = (gaps / len(record.seq)) * 100
+            print(f"{record.id:15} : {len(record.seq)} bp, {gaps} gaps ({percent_gaps:.1f}%)")
+        
+        return msa
+        
+    except Exception as e:
+        print(f"Error in MSA: {e}")
+        return None
+
+# Upload and run MSA
+try:
+    from google.colab import files
+    print("Please upload your FASTA file:")
+    uploaded = files.upload()
+    if uploaded:
+        fasta_file = list(uploaded.keys())[0]
+        print(f"Using file: {fasta_file}")
+        
+        # Run both pairwise and MSA
+        simple_pairwise(fasta_file)
+        msa_result = simple_msa(fasta_file)
+    else:
+        print("No file uploaded. Skipping sequence analysis.")
+except Exception as e:
+    print(f"Error in file upload: {e}")
